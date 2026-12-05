@@ -1,0 +1,17 @@
+[project]
+name = "if4073-tugas4"
+version = "0.1.0"
+description = "Pengenalan gestur dan kartu remi dengan pengolahan citra klasik"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "joblib==1.5.2",
+    "numpy==2.2.6",
+    "opencv-python-headless==4.12.0.88",
+    "pillow==11.3.0",
+    "pyyaml==6.0.2",
+    "scikit-learn==1.7.1",
+    "threadpoolctl==3.8.0",
+]
+
+[tool.uv]
+package = false
