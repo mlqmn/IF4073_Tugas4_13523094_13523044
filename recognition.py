@@ -1,9 +1,12 @@
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from time import perf_counter
 
 import cv2
+import joblib
 import numpy as np
+from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parent
@@ -45,6 +48,22 @@ def read_image(path):
     return image
 
 
+def write_png(path, image):
+    try:
+        success, encoded = cv2.imencode(".png", image)
+    except cv2.error as error:
+        raise OSError(str(error)) from error
+    if not success:
+        raise OSError(f"Citra tidak dapat disimpan: {path.name}")
+    path.write_bytes(encoded.tobytes())
+
+
+def to_pil_image(image):
+    if image.ndim == 3:
+        image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    return Image.fromarray(image)
+
+
 def scale_image(image, limit):
     height, width = image.shape[:2]
     scale = limit / max(height, width)
@@ -73,6 +92,10 @@ def hog_descriptor(size):
 GESTURE_HOG = hog_descriptor((64, 64))
 CARD_HOG = hog_descriptor((64, 96))
 CORNER_HOG = hog_descriptor((32, 48))
+HOG_BY_SHAPE = {
+    descriptor.winSize[::-1]: descriptor
+    for descriptor in (GESTURE_HOG, CARD_HOG, CORNER_HOG)
+}
 ELLIPSE = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
 
 
@@ -251,6 +274,13 @@ EXTRACTORS = {
 }
 
 
+def load_model(task):
+    return joblib.load(MODELS / f"{task}.joblib")
+
+
+_load_cached_model = lru_cache(load_model)
+
+
 def predict(task, model, image):
     start = perf_counter()
     features = EXTRACTORS[task](image)
@@ -259,3 +289,18 @@ def predict(task, model, image):
         vector = features.vector(model["groups"])
         label = str(model["classifier"].predict(vector.reshape(1, -1))[0])
     return Prediction(label, features.preview, features.caption, (perf_counter() - start) * 1000, features.stages)
+
+
+def recognize(task, image):
+    """Run a saved model and include all intermediate previews."""
+    try:
+        prediction = predict(task, _load_cached_model(task), image)
+        stages = {prediction.caption: prediction.preview}
+        for name, view in prediction.stages.items():
+            stages[name] = view
+            if name.startswith("Masukan HOG"):
+                stages[name.replace("Masukan", "Visualisasi", 1)] = hog_view(view, HOG_BY_SHAPE[view.shape])
+    except cv2.error as error:
+        raise ValueError(str(error)) from error
+    prediction.stages = stages
+    return prediction

@@ -14,7 +14,7 @@ from sklearn.svm import LinearSVC, SVC
 from threadpoolctl import threadpool_limits
 import yaml
 
-from recognition import DATASET, EXTRACTORS, MODELS, ROOT, TASKS, predict, read_image
+from recognition import DATASET, EXTRACTORS, MODELS, ROOT, TASKS, load_model, predict, read_image, to_pil_image
 
 
 PER_CLASS = {
@@ -126,7 +126,7 @@ def write_sample(path, image, prediction, true_label):
               f"{prediction.milliseconds:.2f} ms", fill="#152238")
     for index, (matrix, title) in enumerate(((image, "Citra masukan"),
                                              (prediction.preview, prediction.caption))):
-        view = Image.fromarray(cv2.cvtColor(matrix, cv2.COLOR_BGR2RGB)) if matrix.ndim == 3 else Image.fromarray(matrix)
+        view = to_pil_image(matrix)
         view.thumbnail((336, 292))
         x = 12 + index * 355
         canvas.paste(view, (x + (336 - view.width) // 2, 32 + (292 - view.height) // 2))
@@ -137,7 +137,7 @@ def write_sample(path, image, prediction, true_label):
 def evaluate(root, task, output):
     split = "test"
     labels, rows = load_split(root, task, split)
-    model = joblib.load(MODELS / f"{task}.joblib")
+    model = load_model(task)
     output = output / task
     output.mkdir(parents=True, exist_ok=True)
     samples = output / "examples"
