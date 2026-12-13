@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import cv2
 import joblib
+from joblib import Parallel, delayed
 import numpy as np
 from PIL import Image, ImageDraw
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
@@ -57,16 +58,21 @@ def load_split(root, task, split):
     return labels, rows
 
 
+def extract_image(task, path, augment):
+    cv2.setNumThreads(1)
+    image = read_image(path)
+    variants = (image, cv2.flip(image, 1)) if augment else (image,)
+    return [EXTRACTORS[task](variant).groups for variant in variants]
+
+
 def extract_split(task, rows, augment=False):
-    extract = EXTRACTORS[task]
+    results = Parallel(n_jobs=-1, batch_size=4)(
+        delayed(extract_image)(task, path, augment) for path, _ in rows
+    )
     vectors, labels = [], []
-    for path, label in rows:
-        image = read_image(path)
-        images = (image, cv2.flip(image, 1)) if augment else (image,)
-        for variant in images:
-            features = extract(variant)
-            vectors.append(features.groups)
-            labels.append(label)
+    for (_, label), groups in zip(rows, results):
+        vectors.extend(groups)
+        labels.extend([label] * len(groups))
     return vectors, np.array(labels)
 
 
@@ -188,13 +194,14 @@ def main():
     parser.add_argument("--dataset", type=Path, default=DATASET)
     parser.add_argument("--output", type=Path, default=ROOT / "results")
     args = parser.parse_args()
+    # Same OpenCV threading as the GUI, so the reported times match what the user sees
     cv2.setNumThreads(1)
-    with threadpool_limits(limits=1):
-        for task in [args.task] if args.task else TASKS:
-            if args.action == "train":
+    for task in [args.task] if args.task else TASKS:
+        if args.action == "train":
+            with threadpool_limits(limits=1):
                 train(args.dataset, task)
-            else:
-                evaluate(args.dataset, task, args.output)
+        else:
+            evaluate(args.dataset, task, args.output)
 
 
 if __name__ == "__main__":
