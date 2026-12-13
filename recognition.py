@@ -97,6 +97,7 @@ HOG_BY_SHAPE = {
     for descriptor in (GESTURE_HOG, CARD_HOG, CORNER_HOG)
 }
 ELLIPSE = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+LARGE_ELLIPSE = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
 
 
 def hog(image, descriptor):
@@ -172,36 +173,32 @@ def card_candidates(mask):
             yield score, quad
 
 
+def local_std(gray, size):
+    gray = gray.astype(np.float32)
+    mean = cv2.boxFilter(gray, -1, (size, size))
+    return np.sqrt(np.maximum(cv2.boxFilter(gray * gray, -1, (size, size)) - mean * mean, 0))
+
+
+def smooth_mask(smooth, mask):
+    """Close the pips, fill the picture of face cards, then cut thin leaks into the background."""
+    mask = cv2.morphologyEx(np.uint8(smooth & mask) * 255, cv2.MORPH_OPEN, ELLIPSE)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, LARGE_ELLIPSE, iterations=2)
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(mask, contours, -1, 255, cv2.FILLED)
+    return cv2.morphologyEx(mask, cv2.MORPH_OPEN, LARGE_ELLIPSE)
+
+
 def locate_card(image, gray):
     blue, green, red = cv2.split(image)
-    low = cv2.min(cv2.min(blue, green), red)
-    high = cv2.max(cv2.max(blue, green), red)
-    spread = high - low
-    kernel = np.ones((3, 3), np.uint8)
-    contrast = cv2.dilate(gray, kernel) - cv2.erode(gray, kernel)
-    bright = gray >= 65
-    mask = cv2.morphologyEx(np.uint8((spread <= 4) & bright) * 255, cv2.MORPH_CLOSE, ELLIPSE)
-    candidates = list(card_candidates(mask))
-    for limit in (12, 24):
-        mask = np.uint8((spread <= limit) & bright & (contrast <= 25)) * 255
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, ELLIPSE, iterations=2)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, ELLIPSE)
-        candidates.extend(card_candidates(mask))
-    neutral = spread <= 19
-    bins = np.bincount(gray[neutral & (contrast <= 6) & bright], minlength=256)
-    for _ in range(3):
-        peak = int(bins.argmax())
-        if bins[peak] < 0.004 * gray.size:
-            break
-        lower, upper = max(0, peak - 7), min(255, peak + 7)
-        bins[lower:upper + 1] = 0
-        mask = cv2.inRange(gray, lower, upper)
-        mask[~neutral] = 0
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, ELLIPSE)
-        candidates.extend(card_candidates(mask))
-    edges = cv2.Canny(cv2.GaussianBlur(gray, (5, 5), 0), 30, 95)
-    edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, ELLIPSE)
-    candidates.extend(card_candidates(edges))
+    spread = cv2.max(cv2.max(blue, green), red) - cv2.min(cv2.min(blue, green), red)
+    masks = [cv2.morphologyEx(np.uint8((spread <= 4) & (gray >= 65)) * 255, cv2.MORPH_CLOSE, ELLIPSE)]
+    # The card face is smoother than every background; the thresholds were chosen on the valid split
+    neutral = spread <= 40
+    fine, coarse = local_std(gray, 3), local_std(gray, 7)
+    p70, p85 = np.percentile(gray, (70, 85))
+    for std, limit, level in ((fine, 4, p70), (fine, 8, p85), (coarse, 12, p70), (coarse, 5, 90)):
+        masks.append(smooth_mask(std < limit, neutral & (gray >= level)))
+    candidates = [match for mask in masks for match in card_candidates(mask)]
     if candidates:
         return max(candidates, key=lambda match: match[0] + card_border_score(image, match[1]))[1]
     return None
