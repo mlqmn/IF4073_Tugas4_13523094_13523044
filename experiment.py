@@ -15,7 +15,7 @@ from sklearn.svm import LinearSVC, SVC
 from threadpoolctl import threadpool_limits
 import yaml
 
-from recognition import DATASET, EXTRACTORS, MODELS, ROOT, TASKS, load_model, predict, read_image, to_pil_image
+from recognition import DATASET, EXTRACTORS, METHODS, MODELS, ROOT, TASKS, load_model, predict, read_image, to_pil_image
 
 
 PER_CLASS = {
@@ -140,15 +140,15 @@ def write_sample(path, image, prediction, true_label):
     canvas.save(path, quality=90)
 
 
-def evaluate(root, task, output):
+def evaluate(root, task, output, method):
     split = "test"
     labels, rows = load_split(root, task, split)
-    model = load_model(task)
-    output = output / task
+    model = load_model(task, method)
+    output = output / method / task
     output.mkdir(parents=True, exist_ok=True)
     samples = output / "examples"
     samples.mkdir(exist_ok=True)
-    seen = {"benar": set(), "salah": set()}
+    seen = {"benar": set(), "salah": set(), "gagal": set()}
     records = []
     print(f"{task} | Evaluasi {len(rows)} citra {split}", flush=True)
     for path, truth in rows:
@@ -156,7 +156,7 @@ def evaluate(root, task, output):
         result = predict(task, model, image)
         label = result.label or FAIL
         records.append((path.name, truth, label, result.milliseconds))
-        kind = "benar" if truth == label else "salah"
+        kind = "benar" if truth == label else FAIL if label == FAIL else "salah"
         pair = (truth, label)
         if len(seen[kind]) < 4 and pair not in seen[kind]:
             seen[kind].add(pair)
@@ -173,6 +173,7 @@ def evaluate(root, task, output):
         writer.writerow(["file", "aktual", "prediksi", "waktu_ms"])
         writer.writerows(records)
     metrics = {
+        "method": method,
         "split": split,
         "images": len(rows),
         "correct": sum(actual == guess for actual, guess in zip(truth, predicted)),
@@ -182,6 +183,13 @@ def evaluate(root, task, output):
         "mean_ms": float(np.mean(times)),
         "median_ms": float(np.median(times)),
     }
+    if method == "yolo":
+        detection = model["detector"].val(
+            data=str(root / task / "data.yaml"), split="test", imgsz=model["imgsz"], iou=model["iou"],
+            project=str(output), name="val", exist_ok=True, verbose=False,
+        )
+        metrics.update(conf=model["conf"], iou=model["iou"],
+                       mAP50=float(detection.box.map50), mAP50_95=float(detection.box.map))
     encoded = json.dumps(metrics, indent=2)
     (output / "metrics.json").write_text(encoded + "\n", encoding="utf-8")
     print(encoded, flush=True)
@@ -191,6 +199,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("train", "evaluate"))
     parser.add_argument("--task", choices=TASKS)
+    parser.add_argument("--method", choices=METHODS, default="classic")
     parser.add_argument("--dataset", type=Path, default=DATASET)
     parser.add_argument("--output", type=Path, default=ROOT / "results")
     args = parser.parse_args()
@@ -201,7 +210,7 @@ def main():
             with threadpool_limits(limits=1):
                 train(args.dataset, task)
         else:
-            evaluate(args.dataset, task, args.output)
+            evaluate(args.dataset, task, args.output, args.method)
 
 
 if __name__ == "__main__":

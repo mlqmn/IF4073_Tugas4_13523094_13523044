@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from functools import lru_cache
+import json
 from pathlib import Path
 from time import perf_counter
 
@@ -15,6 +16,10 @@ DATASET = ROOT / "data" / "IF4073-Tugas4-Dataset"
 TASKS = {
     "rock-paper-scissors": "Batu, gunting, dan kertas",
     "playing-cards": "Kartu remi",
+}
+METHODS = {
+    "classic": "Klasik (HOG + SVM)",
+    "yolo": "YOLO",
 }
 
 
@@ -271,14 +276,44 @@ EXTRACTORS = {
 }
 
 
-def load_model(task):
-    return joblib.load(MODELS / f"{task}.joblib")
+def load_model(task, method="classic"):
+    if method == "classic":
+        return joblib.load(MODELS / f"{task}.joblib")
+    weights, settings = MODELS / f"{task}-yolo.pt", MODELS / f"{task}-yolo.json"
+    for path in (weights, settings):
+        if not path.exists():
+            raise FileNotFoundError(path)
+    from ultralytics import YOLO
+
+    model = {"method": "yolo", "detector": YOLO(weights), **json.loads(settings.read_text(encoding="utf-8"))}
+    # The first call initialises the backend, so it is kept out of every timing
+    model["detector"].predict(np.zeros((model["imgsz"], model["imgsz"], 3), np.uint8), verbose=False)
+    return model
 
 
 _load_cached_model = lru_cache(load_model)
 
 
+def predict_yolo(model, image):
+    start = perf_counter()
+    result = model["detector"].predict(
+        image, conf=model["conf"], iou=model["iou"], imgsz=model["imgsz"], verbose=False
+    )[0]
+    boxes = result.boxes
+    label = None
+    if len(boxes):
+        best = int(boxes.conf.argmax())
+        label = result.names[int(boxes.cls[best])]
+        caption = f"Deteksi YOLO ({len(boxes)} kotak, confidence {float(boxes.conf[best]):.2f})"
+    else:
+        caption = "Tidak ada deteksi di atas confidence threshold"
+    milliseconds = (perf_counter() - start) * 1000
+    return Prediction(label, result.plot(), caption, milliseconds)
+
+
 def predict(task, model, image):
+    if model.get("method") == "yolo":
+        return predict_yolo(model, image)
     start = perf_counter()
     features = EXTRACTORS[task](image)
     label = None
@@ -288,10 +323,10 @@ def predict(task, model, image):
     return Prediction(label, features.preview, features.caption, (perf_counter() - start) * 1000, features.stages)
 
 
-def recognize(task, image):
+def recognize(task, image, method="classic"):
     """Run a saved model and include all intermediate previews."""
     try:
-        prediction = predict(task, _load_cached_model(task), image)
+        prediction = predict(task, _load_cached_model(task, method), image)
         stages = {prediction.caption: prediction.preview}
         for name, view in prediction.stages.items():
             stages[name] = view

@@ -223,3 +223,8 @@ __marimo__/
 .streamlit/secrets.toml
 
 /data/
+
+# YOLO
+/runs/
+/yolo*.pt
+/results/*/*/val/
