@@ -4,7 +4,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import ImageTk
 
-from recognition import TASKS, read_image, recognize, to_pil_image, write_png
+from recognition import METHODS, TASKS, read_image, recognize, to_pil_image, write_png
 
 
 GESTURES = {"rock": "Batu", "paper": "Kertas", "scissors": "Gunting"}
@@ -35,7 +35,7 @@ class RecognitionApp(ttk.Frame):
         self.rowconfigure(3, weight=1)
 
         ttk.Label(self, text="Pengenalan Objek", style="Title.TLabel").grid(row=0, sticky="w")
-        ttk.Label(self, text="IF4073  ·  HOG + SVM", style="Muted.TLabel").grid(
+        ttk.Label(self, text="IF4073  ·  Metode klasik dan YOLO", style="Muted.TLabel").grid(
             row=1, sticky="w", pady=(2, 18)
         )
         self.build_controls()
@@ -65,7 +65,7 @@ class RecognitionApp(ttk.Frame):
     def build_controls(self):
         controls = ttk.Frame(self, style="Panel.TFrame", padding=14)
         controls.grid(row=2, sticky="ew", pady=(0, 14))
-        controls.columnconfigure(1, weight=1)
+        controls.columnconfigure(2, weight=1)
 
         ttk.Label(controls, text="Jenis objek", style="Panel.TLabel").grid(row=0, column=0, sticky="w")
         self.task_list = ttk.Combobox(controls, values=list(TASKS.values()), state="readonly", width=25)
@@ -73,14 +73,20 @@ class RecognitionApp(ttk.Frame):
         self.task_list.current(0)
         self.task_list.bind("<<ComboboxSelected>>", self.clear_result)
 
+        ttk.Label(controls, text="Metode", style="Panel.TLabel").grid(row=0, column=1, sticky="w")
+        self.method_list = ttk.Combobox(controls, values=list(METHODS.values()), state="readonly", width=20)
+        self.method_list.grid(row=1, column=1, sticky="w", padx=(0, 12))
+        self.method_list.current(0)
+        self.method_list.bind("<<ComboboxSelected>>", self.clear_result)
+
         ttk.Label(
             controls, textvariable=self.file_name, style="Panel.TLabel", width=1, anchor="w"
-        ).grid(row=1, column=1, sticky="ew", padx=(0, 12))
-        ttk.Button(controls, text="Pilih Citra", command=self.choose_image).grid(row=1, column=2)
+        ).grid(row=1, column=2, sticky="ew", padx=(0, 12))
+        ttk.Button(controls, text="Pilih Citra", command=self.choose_image).grid(row=1, column=3)
         self.run_button = ttk.Button(
             controls, text="Kenali", style="Primary.TButton", command=self.recognize, state="disabled"
         )
-        self.run_button.grid(row=1, column=3, padx=(8, 0))
+        self.run_button.grid(row=1, column=4, padx=(8, 0))
 
     def build_previews(self):
         previews = ttk.Frame(self)
@@ -164,10 +170,11 @@ class RecognitionApp(ttk.Frame):
     def recognize(self):
         self.clear_result()
         task = list(TASKS)[self.task_list.current()]
+        method = list(METHODS)[self.method_list.current()]
         try:
-            prediction = recognize(task, self.image)
-        except FileNotFoundError:
-            self.result.set("Artefak model tidak ditemukan.")
+            prediction = recognize(task, self.image, method)
+        except FileNotFoundError as error:
+            self.result.set(f"Artefak model tidak ditemukan: {Path(error.filename or str(error)).name}")
             return
         except (OSError, ValueError) as error:
             self.result.set(f"Gagal memproses citra. {error}")
