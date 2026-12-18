@@ -37,28 +37,49 @@ def _():
 
 @app.cell
 def _():
-    import torch
+    from importlib.metadata import version as _version
+    import shutil as _shutil
+    import subprocess
+    import sys
 
-    device = "0" if torch.cuda.is_available() else "cpu"
-    print(torch.__version__, "|", torch.cuda.get_device_name(0) if device == "0" else "TIDAK ADA GPU")
-    return (device,)
+    # molab memakai torch bawaan sistem, sedangkan torchvision dari ultralytics belum tentu cocok.
+    # Mengunci torch di versi terpasang membuat resolver memilih torchvision yang dibuat untuknya.
+    _torch = _version("torch")
+    _cuda = _torch.partition("+")[2]
+    _index = ["--index-url", f"https://download.pytorch.org/whl/{_cuda}",
+              "--extra-index-url", "https://pypi.org/simple"] if _cuda else []
+    _installer = ([_shutil.which("uv"), "pip", "install", "--python", sys.executable] if _shutil.which("uv")
+                  else [sys.executable, "-m", "pip", "install"])
+    subprocess.run([*_installer, f"torch=={_torch}", "torchvision", *_index], check=True)
+    # torch tidak diimpor di kernel: versi yang sudah dimuat tidak bisa diganti tanpa restart,
+    # jadi pengecekan dan training berjalan di proses Python baru
+    _check = subprocess.run([sys.executable, "-c", """
+import torch, torchvision
+print("torch", torch.__version__, torch.__file__)
+print("torchvision", torchvision.__version__, torchvision.__file__)
+torchvision.ops.nms(torch.zeros(1, 4), torch.zeros(1), 0.5)
+print("GPU", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "TIDAK ADA")
+"""], capture_output=True, text=True)
+    print(_check.stdout, _check.stderr[-3000:])
+    if _check.returncode:
+        raise RuntimeError("torch dan torchvision masih tidak cocok, lihat keluaran di atas")
+    device = "cpu" if "GPU TIDAK ADA" in _check.stdout else "0"
+    return device, subprocess, sys
 
 
 @app.cell
 def _():
     from io import BytesIO
     from pathlib import Path
-    import sys
     from urllib.request import urlopen
     import zipfile
 
     WORK = Path("yolo-work").resolve()
     REPO = WORK / "IF4073_Tugas4_13523094_13523044-main"
-    if not REPO.exists():
-        _source = "https://github.com/mlqmn/IF4073_Tugas4_13523094_13523044/archive/refs/heads/main.zip"
-        with urlopen(_source) as _response:
-            zipfile.ZipFile(BytesIO(_response.read())).extractall(WORK)
-    sys.path.insert(0, str(REPO))
+    # Always refreshed so the latest code on main is used; the dataset in data/ is kept
+    _source = "https://github.com/mlqmn/IF4073_Tugas4_13523094_13523044/archive/refs/heads/main.zip"
+    with urlopen(_source) as _response:
+        zipfile.ZipFile(BytesIO(_response.read())).extractall(WORK)
     print(REPO)
     return Path, REPO, WORK, zipfile
 
@@ -83,15 +104,19 @@ def _(REPO, WORK, zipfile):
 
 
 @app.cell
-def _(DATASET, device):
-    import yolo
-
-    assert yolo.DATASET == DATASET
-
+def _(DATASET, REPO, device, subprocess, sys):
+    assert DATASET.is_relative_to(REPO)
     # Gestur dulu karena jauh lebih cepat; artefaknya sudah tersimpan walau kartu belum selesai
     for _task in ("rock-paper-scissors", "playing-cards"):
-        yolo.train(_task, "yolo26n.pt", epochs=100, imgsz=640, batch=32, device=device, workers=4)
-    MODELS = yolo.MODELS
+        _command = [sys.executable, "-u", "yolo.py", "--task", _task, "--epochs", "100", "--imgsz", "640",
+                    "--batch", "32", "--workers", "4", "--device", device]
+        with subprocess.Popen(_command, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True) as _process:
+            for _line in _process.stdout:
+                print(_line, end="")
+        if _process.returncode:
+            raise RuntimeError(f"Training {_task} gagal (exit {_process.returncode})")
+    MODELS = REPO / "models"
     return (MODELS,)
 
 

@@ -148,6 +148,8 @@ def evaluate(root, task, output, method):
     output.mkdir(parents=True, exist_ok=True)
     samples = output / "examples"
     samples.mkdir(exist_ok=True)
+    for stale in samples.glob("*.jpg"):
+        stale.unlink()
     seen = {"benar": set(), "salah": set(), "gagal": set()}
     records = []
     print(f"{task} | Evaluasi {len(rows)} citra {split}", flush=True)
