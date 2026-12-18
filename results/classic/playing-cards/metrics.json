@@ -1,0 +1,11 @@
+{
+  "method": "classic",
+  "split": "test",
+  "images": 520,
+  "correct": 512,
+  "failed": 2,
+  "accuracy": 0.9846153846153847,
+  "macro_f1": 0.9863630521525258,
+  "mean_ms": 21.517429502077555,
+  "median_ms": 21.181238509598188
+}
