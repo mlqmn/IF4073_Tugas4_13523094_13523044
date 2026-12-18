@@ -1,0 +1,7 @@
+{
+  "base": "yolo26n.pt",
+  "imgsz": 640,
+  "iou": 0.7,
+  "conf": 0.05942121520638466,
+  "valid_accuracy": 1.0
+}
