@@ -1,10 +1,16 @@
 import argparse
 import json
+from pathlib import Path
 import shutil
 
 import numpy as np
 
-from recognition import DATASET, MODELS, ROOT, TASKS
+
+# Not imported from recognition, so training does not need the HOG build of OpenCV
+ROOT = Path(__file__).resolve().parent
+MODELS = ROOT / "models"
+DATASET = ROOT / "data" / "IF4073-Tugas4-Dataset"
+TASKS = ("rock-paper-scissors", "playing-cards")
 
 
 # Horizontal flips mirror rank glyphs, so cards only use rotation-free augmentation
